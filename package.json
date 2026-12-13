@@ -24,15 +24,15 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "1.32.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "anylist": "file:anylist-js",
     "bcrypt": "6.0.0",
-    "better-sqlite3": "13.0.3",
-    "dotenv": "18.0.8",
+    "better-sqlite3": "13.2.0",
+    "dotenv": "18.0.10",
     "express": "5.3.0",
-    "express-rate-limit": "8.7.1",
+    "express-rate-limit": "8.7.6",
     "express-session": "1.19.0",
-    "google-auth-library": "11.3.1"
+    "google-auth-library": "11.4.0"
   },
   "devDependencies": {
     "@semantic-release/changelog": "7.0.0",
@@ -41,10 +41,14 @@
     "semantic-release": "25.0.9",
     "@anthropic-ai/mcpb": "2.1.2"
   },
+  "allowScripts": {
+    "better-sqlite3@13.2.0": true,
+    "bcrypt@6.0.0": true
+  },
   "overrides": {
     "http-cache-semantics": "4.3.0",
     "proxy-addr": "2.0.8",
-    "follow-redirects": "1.16.1",
+    "follow-redirects": "1.16.2",
     "qs": "6.16.1",
     "brace-expansion": "5.0.12",
     "zod": "4.6.7"
