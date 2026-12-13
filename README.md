@@ -6,6 +6,12 @@ Two deployment modes:
 - **Local (stdio)** — runs on your machine alongside Claude Desktop or Claude Code. Fastest setup, no server required.
 - **HTTP server** — runs in Docker behind a Cloudflare Tunnel. Required for Claude Web, Claude Mobile, or home assistant and useful for sharing access across devices or users.
 
+## Shared AnyList download limits
+
+When running alongside alexa-anylist-sync, set `ANYLIST_GOVERNOR_MODULE` to its built `dist/src/anylist-governor.js` and `ANYLIST_GOVERNOR_DATABASE` to the absolute path of its account SQLite file. The service user needs write access to the database directory. For the matching account, every uncached account-data download uses the shared budget of six downloads per rolling minute and 60 per rolling hour. This covers lists, recipes, meal plans and collections. Cached lookups use the data already downloaded. When the budget is exhausted, the tool returns an error with the time at which the request can be retried.
+
+MCP reads lists on demand, records HTTP 429 responses, and waits for the synchronizer to confirm recovery. Other accounts use their normal session behavior. Deploy the same governor module version for both services to apply matching limits.
+
 ## Tools Overview
 
 The MCP server provides **5 domain-grouped tools** rather than 18+ individual ones:
@@ -71,6 +77,10 @@ Add to your MCP config (`~/.claude/claude_desktop_config.json` or equivalent):
 
 ## Installation: Claude Web / Claude Mobile
 
+The server limits sign-in requests to 10 per 15 minutes per source, and OAuth client registrations to 5 per hour per source and 30 per hour overall. Authorization and token requests share a separate limit of 60 per minute per source. A limited request receives HTTP 429 with a `Retry-After` header. These counters are local to the running server process.
+
+With a reverse proxy, set `TRUSTED_PROXY` to its IP address or CIDR and configure it to overwrite the forwarded client address. A native installation trusts loopback by default. The Compose configuration also trusts the default Docker bridge address range.
+
 Claude Web and Mobile require an HTTP MCP server accessible over HTTPS. This project includes a Docker-based HTTP server designed to run behind a Cloudflare Tunnel. The server is designed for self-hosting, but can theoretically support any number of users. You can (should?) restrict what email addresses are allowed to create accounts in the `allowed-emails.txt` file. 
 
 See **[docs/cloudflare-setup.md](docs/cloudflare-setup.md)** for the full setup guide, including:
@@ -103,8 +113,10 @@ Some MCP clients — like Home Assistant — require a pre-registered `client_id
 
 ```bash
 # The server must be running (make dev or make prod)
-make create-client EMAIL=you@example.com NAME="Home Assistant"
+make create-client EMAIL=you@example.com NAME="Home Assistant" REDIRECT_URI="https://my.home-assistant.io/redirect/oauth"
 ```
+
+Use the exact callback URL shown by your Home Assistant installation. Clients that use only the client credentials grant can omit the callback.
 
 This prints a `client_id` and `client_secret`. **Save the secret immediately** — it is hashed in the database and cannot be retrieved later.
 
