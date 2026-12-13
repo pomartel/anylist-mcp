@@ -89,7 +89,7 @@ export function register(server, getClient, releaseClient) {
           store_name: z.string().optional(),
         })
       ])).optional().describe("Items to add (add_items only). Each entry is either a plain item name or an object with name/quantity/notes/category/store_name"),
-      quantity: z.union([z.number().min(1), z.string().min(1)]).optional().describe("Item quantity, e.g. 2 or \"500 g\" (add_item only, defaults to 1)"),
+      quantity: z.union([z.number().min(1), z.string().min(1)]).optional().describe("Item quantity, e.g. 2 or \"500 g\" (add_item only, omitted preserves existing quantity)"),
       notes: z.string().optional().describe("Notes for the item (add_item only)"),
       include_checked: z.boolean().optional().describe("Include checked-off items (list_items only, default false)"),
       include_notes: z.boolean().optional().describe("Include notes for each item (list_items only, default false)"),
@@ -168,7 +168,7 @@ export function register(server, getClient, releaseClient) {
           if (!valid)
             return errorResponse(message); 
 
-          await client.addItem(itemName, quantity || 1, notes || null, params.category || "other", params.store_name || null);
+          await client.addItem(itemName, quantity, notes || null, params.category || "other", params.store_name || null);
           return textResponse(`Successfully added "${itemName}" to list "${client.targetList.name}"`);
         }
         case "add_items": {
@@ -185,7 +185,7 @@ export function register(server, getClient, releaseClient) {
               }
               const { valid, message } = await validateStoreName(client, item.store_name);
               if (!valid) throw new Error(message);
-              await client.addItem(item.name, item.quantity || 1, item.notes || null, item.category || "other", item.store_name || null);
+              await client.addItem(item.name, item.quantity, item.notes || null, item.category || "other", item.store_name || null);
               added.push(item.name);
             } catch (error) {
               failed.push(`${item.name}: ${error.message}`);

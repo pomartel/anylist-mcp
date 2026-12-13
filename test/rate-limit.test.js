@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import AnyList from '../anylist-js/lib/index.js';
+import AnyList from 'anylist';
 import AnyListClient, { governHttp } from '../src/anylist-client.js';
 
 test('a real HTTP 429 blocks subsequent SDK data and auth dispatches', async t => {

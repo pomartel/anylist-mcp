@@ -1,4 +1,4 @@
-import AnyList from '../anylist-js/lib/index.js';
+import AnyList from 'anylist';
 import { normalizeRecipe } from './recipe-normalizer.js';
 import { basename, dirname, join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -10,7 +10,7 @@ if (!!governorModule !== !!governorDatabase) {
 }
 const policy = governorModule ? await import(governorModule) : null;
 
-export function governHttp(client, governor) {
+export function governHttp(client, governor, onDownload = () => {}) {
   const options = {
     retry: { limit: 0 }, timeout: { request: 30_000 },
     hooks: {
@@ -26,7 +26,7 @@ export function governHttp(client, governor) {
   const getData = client._getUserData.bind(client);
   client._getUserData = refresh => {
     if (!refresh && client._userData) return getData(refresh);
-    return governor.download(() => getData(refresh));
+    return governor.download(() => { onDownload(); return getData(refresh); });
   };
 }
 
@@ -44,6 +44,7 @@ class AnyListClient {
     this.defaultListName = defaultListName || null;
     this.governor = null;
     this.loading = null;
+    this.downloads = 0;
   }
 
   async connect(listName = null) {
@@ -102,7 +103,7 @@ class AnyListClient {
       : undefined;
     const client = new AnyList({ email: username, password, credentialsFile });
     try {
-      if (this.governor) governHttp(client, this.governor);
+      if (this.governor) governHttp(client, this.governor, () => this.downloads++);
       // The shared sync daemon owns recovery. Governed MCP sessions read on
       // demand so SDK websocket callbacks never issue an independent probe.
       await client.login(!this.governor);
@@ -127,15 +128,7 @@ class AnyListClient {
     }));
   }
 
-  // Known limitation: quantity only sticks for NEW items (set via _encode during
-  // creation, below). For an existing item we fall back to existingItem.save(),
-  // which emits a `set-list-item-quantity` op — that handler does NOT populate
-  // quantityPb.rawQuantity, so the AnyList apps render no quantity change even
-  // though this server reports success. Fixing it needs a full `update-list-item`
-  // op (see Item.assignToCustomCategory), which is unsafe until Item._encode
-  // round-trips recipeId / rawIngredient / prices / photoIds. Workaround for
-  // callers: delete the item and re-add it with the new quantity.
-  async addItem(itemName, quantity = 1, notes = null, category = "other", store = null) {
+  async addItem(itemName, quantity = null, notes = null, category = "other", store = null) {
     if (!this.targetList) {
       const error = new Error('Not connected to any list. Call connect() first.');
       throw error;
@@ -146,27 +139,23 @@ class AnyListClient {
       const existingItem = this.targetList.getItemByName(itemName);
 
       if (existingItem) {
-        // Item exists - check if it's checked (completed)
-
-        if (existingItem.checked) {
-          // Uncheck the item to make it active again
-          existingItem.checked = false;
-          existingItem.quantity = quantity; // Update quantity if needed
-          if (notes !== null) {
-            existingItem.details = notes;
+        const raw = quantity == null ? '' : String(quantity).trim();
+        const changeQuantity = raw && raw !== String(existingItem.quantity || '1');
+        const changeNotes = notes !== null && notes !== existingItem.details;
+        if (existingItem.checked || changeQuantity || changeNotes) {
+          const previous = { checked: existingItem.checked, quantity: existingItem.quantity, details: existingItem.details };
+          if (existingItem.checked) existingItem.checked = false;
+          if (changeQuantity) existingItem.quantity = raw;
+          if (changeNotes) existingItem.details = notes;
+          try {
+            await existingItem.save();
+          } catch (error) {
+            // Another entry in this batch may retry the very same item.
+            if (previous.checked) existingItem.checked = true;
+            if (changeQuantity) existingItem.quantity = previous.quantity;
+            if (changeNotes) existingItem.details = previous.details;
+            throw error;
           }
-
-          existingItem.save();
-        } else {
-
-          // Item already exists and is unchecked, no action needed
-          existingItem.quantity = quantity;
-          if (notes !== null) {
-            existingItem.details = notes;
-          }
-          // Category not used if item already has a category
-
-          existingItem.save();
         }
       } else {
         // Item doesn't exist, create new one
@@ -394,7 +383,7 @@ class AnyListClient {
       throw new Error('Not connected. Call connect() first.');
     }
     try {
-      const recipes = await this.client.getRecipes();
+      const recipes = await this.client.getRecipes(!this.governor);
       let results = recipes.map(r => ({
         identifier: r.identifier,
         name: r.name,
@@ -423,7 +412,7 @@ class AnyListClient {
       throw new Error('Not connected. Call connect() first.');
     }
     try {
-      const recipes = await this.client.getRecipes();
+      const recipes = await this.client.getRecipes(!this.governor);
       const recipe = recipes.find(r => r.name && r.name.toLowerCase() === recipeName.toLowerCase());
       if (!recipe) {
         throw new Error(`Recipe "${recipeName}" not found`);
@@ -584,7 +573,7 @@ class AnyListClient {
       throw new Error('Not connected. Call connect() first.');
     }
     try {
-      const recipes = await this.client.getRecipes();
+      const recipes = await this.client.getRecipes(!this.governor);
       const matches = recipes.filter(r => r.name && r.name.toLowerCase() === recipeName.toLowerCase());
       if (matches.length === 0) {
         throw new Error(`Recipe "${recipeName}" not found`);
@@ -645,7 +634,7 @@ class AnyListClient {
       throw new Error('Not connected. Call connect() first.');
     }
     try {
-      const recipes = await this.client.getRecipes();
+      const recipes = await this.client.getRecipes(!this.governor);
       const recipe = recipes.find(r => r.name && r.name.toLowerCase() === recipeName.toLowerCase());
       if (!recipe) {
         throw new Error(`Recipe "${recipeName}" not found`);
@@ -663,7 +652,7 @@ class AnyListClient {
       throw new Error('Not connected. Call connect() first.');
     }
     try {
-      const events = await this.client.getMealPlanningCalendarEvents();
+      const events = await this.client.getMealPlanningCalendarEvents(!this.governor);
       return events.map(e => ({
         identifier: e.identifier,
         date: e.date instanceof Date ? e.date.toISOString().slice(0, 10) : String(e.date),
@@ -684,7 +673,7 @@ class AnyListClient {
       throw new Error('Not connected. Call connect() first.');
     }
     try {
-      await this.client.getMealPlanningCalendarEvents();
+      await this.client.getMealPlanningCalendarEvents(!this.governor);
       return (this.client.mealPlanningCalendarEventLabels || []).map(l => ({
         identifier: l.identifier,
         name: l.name,
@@ -719,7 +708,7 @@ class AnyListClient {
       throw new Error('Not connected. Call connect() first.');
     }
     try {
-      const events = await this.client.getMealPlanningCalendarEvents();
+      const events = await this.client.getMealPlanningCalendarEvents(!this.governor);
       const event = events.find(e => e.identifier === eventId);
       if (!event) {
         throw new Error(`Meal plan event "${eventId}" not found`);
@@ -777,9 +766,9 @@ class AnyListClient {
       throw new Error('Not connected. Call connect() first.');
     }
     try {
-      const userData = await this.client._getUserData(true);
+      const userData = await this.client._getUserData(!this.governor);
       const collections = userData.recipeDataResponse.recipeCollections || [];
-      const recipes = await this.client.getRecipes();
+      const recipes = await this.client.getRecipes(!this.governor);
       return collections.map(c => ({
         identifier: c.identifier,
         name: c.name,
@@ -801,7 +790,7 @@ class AnyListClient {
     try {
       const recipeIds = [];
       if (recipeNames.length > 0) {
-        const recipes = await this.client.getRecipes();
+        const recipes = await this.client.getRecipes(!this.governor);
         for (const rName of recipeNames) {
           const r = recipes.find(r => r.name && r.name.toLowerCase() === rName.toLowerCase());
           if (r) recipeIds.push(r.identifier);
@@ -820,7 +809,7 @@ class AnyListClient {
       throw new Error('Not connected. Call connect() first.');
     }
     try {
-      const userData = await this.client._getUserData(true);
+      const userData = await this.client._getUserData(!this.governor);
       const collections = userData.recipeDataResponse.recipeCollections || [];
       const raw = collections.find(c => c.name && c.name.toLowerCase() === name.toLowerCase());
       if (!raw) throw new Error(`Recipe collection "${name}" not found`);

@@ -3,6 +3,7 @@ dotenv.config();
 
 import express from "express";
 import session from "express-session";
+import { LoginStore, Transports } from "./sessions.js";
 import { fileURLToPath } from "url";
 import path from "path";
 import { readFileSync } from "fs";
@@ -51,7 +52,9 @@ app.use(express.urlencoded({ extended: false }));
 // Only known reverse proxies can supply the client address and HTTPS scheme.
 app.set("trust proxy", process.env.TRUSTED_PROXY || "loopback");
 
+const logins = new LoginStore();
 app.use(session({
+  store: logins,
   secret: process.env.SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
@@ -121,11 +124,11 @@ app.use(onboardingRouter);
 // session, keyed by the Mcp-Session-Id header. This is required for elicitation
 // to work (the server needs to maintain request context across the session).
 
-const mcpSessions = new Map(); // sessionId → { server, transport }
+const mcpSessions = new Transports();
 
 function createMcpServer(userId) {
   const mcpServer = new McpServer({ name: "anylist-mcp-server", version: "1.9.0" });
-  registerAllTools(mcpServer, () => getOrCreateSession(userId), releaseSession);
+  registerAllTools(mcpServer, () => getOrCreateSession(userId), releaseSession, () => mcpSessions.size);
   return mcpServer;
 }
 
@@ -145,27 +148,30 @@ async function handleMcp(req, res) {
         return res.status(404).json({ error: "Session not found. Send an initialize request first." });
       }
 
-      // Create a new MCP session for this user
-      const userId = req.userId;
-      const mcpServer = createMcpServer(userId);
-
-      const transport = new StreamableHTTPServerTransport({
-        sessionIdGenerator: () => randomBytes(16).toString("hex"),
-        onsessioninitialized: (sid) => {
-          mcpSessions.set(sid, { userId, server: mcpServer, transport });
-        },
-      });
-
-      transport.onclose = () => {
-        const sid = transport.sessionId;
-        if (sid) mcpSessions.delete(sid);
-      };
-
-      await mcpServer.connect(transport);
-      await transport.handleRequest(req, res, req.body);
+      if (!mcpSessions.reserve()) return res.sendStatus(503);
+      let pending = true;
+      try {
+        const server = createMcpServer(req.userId);
+        const transport = new StreamableHTTPServerTransport({
+          sessionIdGenerator: () => randomBytes(16).toString("hex"),
+          onsessioninitialized: sid => {
+            pending = false;
+            mcpSessions.pending--;
+            const entry = { userId: req.userId, server, transport, active: 0 };
+            mcpSessions.set(sid, entry);
+            mcpSessions.track(entry, res);
+          },
+        });
+        transport.onclose = () => mcpSessions.delete(transport.sessionId);
+        await server.connect(transport);
+        await transport.handleRequest(req, res, req.body);
+      } finally {
+        if (pending) mcpSessions.pending--;
+      }
       return;
     }
 
+    mcpSessions.track(mcpSession, res);
     await mcpSession.transport.handleRequest(req, res, req.body);
   } catch (err) {
     console.error("MCP request error");
@@ -186,7 +192,11 @@ function makeSseConnectHandler(postEndpoint) {
       const transport = new SSEServerTransport(postEndpoint, res);
       const sessionId = transport.sessionId;
       const mcpServer = createMcpServer(req.userId);
-      mcpSessions.set(sessionId, { userId: req.userId, server: mcpServer, transport });
+      if (!mcpSessions.reserve()) return res.sendStatus(503);
+      mcpSessions.pending--;
+      const entry = { userId: req.userId, server: mcpServer, transport, active: 0 };
+      mcpSessions.set(sessionId, entry);
+      mcpSessions.track(entry, res);
       transport.onclose = () => { mcpSessions.delete(sessionId); };
       await mcpServer.connect(transport); // connect() calls transport.start() internally
     } catch (err) {
@@ -202,6 +212,7 @@ async function handleSseMessage(req, res) {
     if (!mcpSession || mcpSession.userId !== req.userId || !(mcpSession.transport instanceof SSEServerTransport)) {
       return res.status(404).json({ error: "SSE session not found." });
     }
+    mcpSessions.track(mcpSession, res);
     await mcpSession.transport.handlePostMessage(req, res, req.body);
   } catch (err) {
     console.error("SSE message error");
@@ -223,6 +234,7 @@ app.use((error, req, res, next) => {
 
 // ── Cleanup job ───────────────────────────────────────────────────────────────
 
+setInterval(() => { logins.sweep(); mcpSessions.sweep(); }, 60_000).unref();
 setInterval(deleteExpiredTokens, 60 * 60 * 1000); // hourly
 
 // ── Start server ──────────────────────────────────────────────────────────────

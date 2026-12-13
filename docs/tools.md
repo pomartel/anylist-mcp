@@ -27,7 +27,7 @@ Manage shopping lists and items.
 | `action` | enum | Yes | See actions below |
 | `list_name` | string | No | Target list (defaults to configured default) |
 | `name` | string | For item actions | Item name |
-| `quantity` | number | No | Item quantity (add_item only, default 1) |
+| `quantity` | number or string | No | Quantity such as 2 or 500 g. Omit to keep an existing quantity or use 1 for a new item. |
 | `notes` | string | No | Item notes (add_item only) |
 | `include_checked` | boolean | No | Include checked-off items (list_items only) |
 | `include_notes` | boolean | No | Include item notes in output (list_items only) |

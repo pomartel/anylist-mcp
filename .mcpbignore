@@ -8,3 +8,5 @@ test-anylist-client-unit.js
 API-DISCOVERY.md
 CHANGELOG.md
 *.mcpb
+
+anylist-js/
